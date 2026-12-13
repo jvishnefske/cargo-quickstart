@@ -140,6 +140,109 @@ fn refuses_to_overwrite_an_existing_directory() {
     );
 }
 
+/// Run the binary with `args` inside `dir` and capture its output.
+fn run_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_cargo-quickstart"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("failed to spawn cargo-quickstart")
+}
+
+#[test]
+fn list_prints_every_template_and_creates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run_in(tmp.path(), &["--list"]);
+    assert!(out.status.success(), "--list should succeed");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for slug in SLUGS {
+        assert!(stdout.contains(slug), "--list output is missing '{slug}'");
+    }
+    assert_eq!(
+        std::fs::read_dir(tmp.path()).unwrap().count(),
+        0,
+        "--list must not write anything"
+    );
+}
+
+#[test]
+fn accepts_the_argv_cargo_passes_to_subcommands() {
+    // `cargo quickstart demo-app` runs `cargo-quickstart quickstart demo-app`.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run_in(
+        tmp.path(),
+        &[
+            "quickstart",
+            "demo-app",
+            "--template",
+            "lib",
+            "--yes",
+            "--no-git",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "cargo-subcommand invocation failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(tmp.path().join("demo-app/Cargo.toml").is_file());
+}
+
+#[test]
+fn initialises_git_and_activates_hooks_by_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run_in(tmp.path(), &["demo-app", "--template", "lib", "--yes"]);
+    assert!(
+        out.status.success(),
+        "generation with git failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let proj = tmp.path().join("demo-app");
+    assert!(proj.join(".git").is_dir(), "git repository was not created");
+
+    let hooks_path = Command::new("git")
+        .args(["config", "--local", "core.hooksPath"])
+        .current_dir(&proj)
+        .output()
+        .expect("failed to spawn git");
+    assert_eq!(
+        String::from_utf8_lossy(&hooks_path.stdout).trim(),
+        ".githooks",
+        "core.hooksPath should point at the committed hooks dir"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("pre-commit hooks installed"),
+        "summary should mention the hooks"
+    );
+}
+
+#[test]
+fn rejects_invalid_project_names_without_writing() {
+    for bad in ["1starts-with-digit", "has space", "dot.name"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = run_in(tmp.path(), &[bad, "--template", "lib", "--yes", "--no-git"]);
+        assert!(!out.status.success(), "name {bad:?} should be rejected");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("project name"),
+            "name {bad:?}: error should explain the naming rule"
+        );
+        assert_eq!(
+            std::fs::read_dir(tmp.path()).unwrap().count(),
+            0,
+            "name {bad:?}: nothing should be written"
+        );
+    }
+}
+
+#[test]
+fn requires_a_name_when_not_interactive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run_in(tmp.path(), &["--template", "lib", "--yes", "--no-git"]);
+    assert!(!out.status.success(), "a missing name should be an error");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("project name is required"));
+}
+
 /// Heavier check: a couple of templates must actually compile. Ignored by
 /// default (needs a toolchain + network); CI runs it with --include-ignored.
 #[test]
