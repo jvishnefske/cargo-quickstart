@@ -183,7 +183,7 @@ fn make_executable_if_hook(rel: &Path, path: &Path) -> Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         let mut perms = std::fs::metadata(path)?.permissions();
-        perms.set_mode(0o755);
+        perms.set_mode(0o700);
         std::fs::set_permissions(path, perms)
             .with_context(|| format!("chmod +x '{}'", path.display()))?;
     }
